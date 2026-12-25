@@ -15,7 +15,7 @@ spec:
     spec:
       containers:
         - name: backend
-          image: arshadkhan007/3-tier-application:backend-4e1d5ec9f95a08f4064f0dd36f93f5bbde942da0
+          image: arshadkhan007/3-tier-application:backend-7ba0f1aa305155e0ee0ab81aa581b779cae427f2
           imagePullPolicy: Always
           ports:
             - containerPort: 8000

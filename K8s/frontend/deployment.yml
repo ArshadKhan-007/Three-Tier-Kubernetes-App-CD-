@@ -18,7 +18,7 @@ spec:
           env:
             - name: BACKEND_HOST
               value: backend-service
-          image: arshadkhan007/3-tier-application:frontend-7ba0f1aa305155e0ee0ab81aa581b779cae427f2
+          image: arshadkhan007/3-tier-application:frontend-22dbc2cef5ea32ba5d139d239d2df92c850e6507
           imagePullPolicy: Always
           ports:
             - containerPort: 80

@@ -6,7 +6,7 @@
 
 This repository is the deployment source of truth for the three-tier Task Manager. It contains declarative Kubernetes manifests, separate from the application source and CI workflows. Successful main CI runs update the frontend and backend image references here using `yq`; Argo CD can reconcile the desired state into a Kubernetes cluster.
 
-**[Application and CI repository ↗](https://github.com/ArshadKhan-007/Three-Tier-Kubernetes-App)** · **[Latest verified promotion example ↗](https://github.com/ArshadKhan-007/Three-Tier-Kubernetes-App-CD-/commit/f2d19e25dfb65bedf9f6f6820d3d716bdf852ca0)**
+**[Application and CI repository ↗](https://github.com/ArshadKhan-007/Three-Tier-Kubernetes-App)** · **[Latest verified promotion example ↗](https://github.com/ArshadKhan-007/Three-Tier-Kubernetes-App-CD-/commit/d573e9c9150cb17b6928aad2677db10800073abb)**
 
 ## GitOps delivery architecture
 
@@ -35,7 +35,13 @@ flowchart TD
 
 GitHub Actions publishes images and updates Git, not the Kubernetes API. Argo CD watches this repository and, once configured, detects changes and synchronizes the cluster. The two image references belong to the same source commit. Git provides the deployment history and enables rollback of desired state by reverting a promotion commit, followed by synchronization.
 
-**Verification:** the [main CI run](https://github.com/ArshadKhan-007/Three-Tier-Kubernetes-App/actions/runs/51796007925) passed all 10 jobs and pushed the two updated deployment manifests. Live Argo CD synchronization of that revision has not yet been verified.
+**Verification:** the [main CI run](https://github.com/ArshadKhan-007/Three-Tier-Kubernetes-App/actions/runs/52065870847) passed all 10 jobs, published both images, and [promoted the image tags](https://github.com/ArshadKhan-007/Three-Tier-Kubernetes-App-CD-/commit/d573e9c9150cb17b6928aad2677db10800073abb). On December 27, 2026, Argo CD synchronized [CD revision `b6298ac`](https://github.com/ArshadKhan-007/Three-Tier-Kubernetes-App-CD-/commit/b6298ac3fbe9268941cfbd09b4e9afdfba7129b9) to a local kind cluster.
+
+## Live deployment proof
+
+![Argo CD showing Healthy and Synced task-manager resources on kind](docs/images/argocd-healthy.png)
+
+*Argo CD v3.6.6: automatic sync enabled, cluster resources Healthy and Synced, two frontend pods, one backend pod, and MySQL with persistent storage. The running application and inserted MySQL records were verified locally.*
 
 ## Kubernetes runtime architecture
 
@@ -80,6 +86,11 @@ CPU and memory requests/limits are set for all three workloads. MySQL uses `volu
 
 ```text
 .
+├── argocd/
+│   └── application.yml        # Declarative Application bootstrap
+├── docs/
+│   └── images/
+│       └── argocd-healthy.png  # Local deployment proof
 ├── K8s/                        # Argo CD sync path
 │   ├── namespace.yml
 │   ├── frontend/
@@ -123,7 +134,13 @@ Use `MYSQL_DATABASE=task_manager`. The backend reads `DB_HOST`, `DB_PORT` and `D
 
 ### 2. Configure Argo CD
 
-With Argo CD installed, create an Application that watches this repository. The following is a sample Application resource (assuming Argo CD is installed in namespace `argocd` and manages the same cluster). Save it locally, then apply it with `kubectl apply -f application.yml`.
+With Argo CD installed, apply the tracked [Application manifest](argocd/application.yml) once to bootstrap the same-cluster application:
+
+```bash
+kubectl apply -f https://raw.githubusercontent.com/ArshadKhan-007/Three-Tier-Kubernetes-App-CD-/main/argocd/application.yml
+```
+
+The manifest is shown below. It lives outside the `K8s/` sync path; subsequent image updates are picked up automatically.
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1

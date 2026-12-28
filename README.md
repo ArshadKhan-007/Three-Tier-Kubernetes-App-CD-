@@ -220,15 +220,28 @@ The demonstrated EKS lab uses a separately provisioned managed control plane and
 
 - Create a standard EKS cluster (Auto Mode disabled) in a VPC with subnets in at least two Availability Zones, using a dedicated cluster IAM role. Add a managed node group with a separate EC2 node IAM role, outbound access to Docker Hub/GitHub, and no public SSH access.
 - Enable EKS Pod Identity Agent and Amazon EBS CSI Driver add-ons. Associate the driver controller service account `kube-system/ebs-csi-controller-sa` with its recommended EBS IAM role through EKS Pod Identity. Restrict storage permissions to the driver rather than assigning them to every workload.
-- Connect using an authenticated AWS CLI identity with cluster access:
+### AWS CLI authentication (short-lived credentials)
+
+Use a recent AWS CLI v2 release that supports `aws login`. Instead of creating permanent access keys, authenticate with the existing AWS console session and store the temporary credentials under a dedicated profile:
 
 ```bash
-aws eks update-kubeconfig --region us-east-1 --name task-manager-eks
+aws login --profile eks-lab
+aws sts get-caller-identity --profile eks-lab
+```
+
+The first command opens browser authentication and obtains temporary AWS credentials. The second command calls AWS STS to verify the authenticated account and IAM principal; it does not generate credentials itself. Use the same identity that created the cluster, or an identity explicitly granted EKS access. If a stale saved profile produces `InvalidClientTokenId`, authenticate again and check the profile with `aws configure list --profile eks-lab`. Do not create root access keys or commit any credentials. See [AWS CLI console login documentation](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sign-in.html).
+
+Connect kubectl to the EKS API using that profile:
+
+```bash
+aws eks update-kubeconfig --region us-east-1 --name task-manager-eks --profile eks-lab
 kubectl config current-context
 kubectl get nodes
 kubectl get pods -n kube-system
 kubectl get csidrivers
 ```
+
+The kubeconfig records the EKS API endpoint, certificate information and AWS CLI authentication configuration; kubectl obtains an EKS authentication token using the configured AWS identity. No SSH connection to the EC2 worker is needed.
 
 The cluster and node should be Active/Ready; `ebs.csi.aws.com` should be registered.
 

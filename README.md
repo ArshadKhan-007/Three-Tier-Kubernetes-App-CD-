@@ -1,142 +1,146 @@
-# Three-tier Task Manager | GitOps & Continuous Delivery
+# Three-tier Task Manager | GitOps Deployment
 
-**Kubernetes · Amazon EKS · Argo CD · Kustomize · EBS CSI · Docker Hub**
+Kubernetes · Amazon EKS · Argo CD · Kustomize · EBS CSI · Docker Hub
 
 [![Kubernetes](https://img.shields.io/badge/Kubernetes-GitOps-326CE5?logo=kubernetes&logoColor=white)](https://kubernetes.io/) [![Argo CD](https://img.shields.io/badge/Argo%20CD-Continuous%20Delivery-EF7B4D?logo=argo&logoColor=white)](https://argo-cd.readthedocs.io/) [![Docker Hub](https://img.shields.io/badge/Docker%20Hub-Images-2496ED?logo=docker&logoColor=white)](https://hub.docker.com/r/arshadkhan007/3-tier-application)
 
-This repository is the deployment source of truth for the three-tier Task Manager. It contains declarative Kubernetes manifests, separate from the application source and CI workflows. Successful main CI runs update the frontend and backend image references here using `yq`; Argo CD reconciles the desired state into either a local kind cluster or Amazon EKS. Both environments reuse the same CI-promoted image references; EKS-specific storage is configured through Kustomize.
+I created this repo to keep my Kubernetes manifests separate from the application source code. The CI pipeline builds and pushes the Docker images, then updates the image tags here using yq. Argo CD watches this repo and deploys the changes.
 
-**[Application and CI repository ↗](https://github.com/ArshadKhan-007/Three-Tier-Kubernetes-App)** · **[Latest verified promotion example ↗](https://github.com/ArshadKhan-007/Three-Tier-Kubernetes-App-CD-/commit/d573e9c9150cb17b6928aad2677db10800073abb)**
+I first deployed the app on a local kind cluster and then on Amazon EKS. Both use the same application images.
 
-## GitOps delivery architecture
+- [Application and CI repo](https://github.com/ArshadKhan-007/Three-Tier-Kubernetes-App)
+- [Successful CI run](https://github.com/ArshadKhan-007/Three-Tier-Kubernetes-App/actions/runs/52065870847)
+- [Image tag update commit](https://github.com/ArshadKhan-007/Three-Tier-Kubernetes-App-CD-/commit/d573e9c9150cb17b6928aad2677db10800073abb)
+
+## GitOps flow
 
 ```mermaid
 flowchart TD
-    subgraph CI["Application repo — continuous integration"]
-        Commit[Reviewed code merged to main] --> Checks[Tests · Gitleaks · SonarCloud · Trivy]
-        Checks --> Build[Build and scan frontend + backend images]
-        Build --> Push[Publish both SHA-tagged images]
-    end
-    Push --> Hub[(Docker Hub)]
-    Push --> Update[yq + single Git commit]
-    subgraph CD["This repository — desired state"]
-        Update --> Manifests[main:K8s/<br/>frontend and backend image tags]
-    end
-    Manifests -->|direct directory sync| KindArgo[Argo CD on kind]
-    Manifests -->|Kustomize render| EKSArgo[Argo CD on EKS]
-    KindArgo --> Kind[Local kind cluster]
-    EKSArgo --> EKS[Amazon EKS managed node group]
-    Hub -.->|image pulls| Kind
-    Hub -.->|image pulls| EKS
-    classDef blue fill:#dbeafe,stroke:#2563eb,color:#172554;
-    classDef green fill:#dcfce7,stroke:#16a34a,color:#14532d;
-    classDef purple fill:#ede9fe,stroke:#7c3aed,color:#3b0764;
-    class Commit,Checks,Build,Push blue;
-    class Hub,Update,Manifests green;
-    class KindArgo,EKSArgo,Kind,EKS purple;
+    Code[Application repo] --> CI[GitHub Actions: test, scan, build]
+    CI --> Hub[(Docker Hub)]
+    Hub --> YQ[yq updates image tags]
+    YQ --> Git[This CD repo]
+    Git --> KindArgo[Argo CD on kind]
+    Git --> EKSArgo[Argo CD on EKS]
+    KindArgo --> Kind[Local Kubernetes cluster]
+    EKSArgo --> EKS[Amazon EKS cluster]
+    Hub -.->|Image pulls| Kind
+    Hub -.->|Image pulls| EKS
 ```
 
-GitHub Actions publishes images and updates Git, not the Kubernetes API. Argo CD watches this repository and, once configured, detects changes and synchronizes the cluster. The two image references belong to the same source commit. Git provides the deployment history and enables rollback of desired state by reverting a promotion commit, followed by synchronization.
-
-**Verification:** the [main CI run](https://github.com/ArshadKhan-007/Three-Tier-Kubernetes-App/actions/runs/52065870847) passed all 10 jobs, published both images, and [promoted the image tags](https://github.com/ArshadKhan-007/Three-Tier-Kubernetes-App-CD-/commit/d573e9c9150cb17b6928aad2677db10800073abb). On December 27, 2026, Argo CD synchronized [CD revision `b6298ac`](https://github.com/ArshadKhan-007/Three-Tier-Kubernetes-App-CD-/commit/b6298ac3fbe9268941cfbd09b4e9afdfba7129b9) to a local kind cluster.
+The CI pipeline does not need access to the Kubernetes API. It only updates Git after both scanned images have been published. Argo CD compares the desired state in Git with the actual cluster state and applies any changes. Keeping the manifests in a separate repo also makes it easier to review changes and roll back to a previous image tag.
 
 ## Live deployment proof
 
-### Amazon EKS (December 28, 2026)
+### Amazon EKS
 
-[Deployment PR #4](https://github.com/ArshadKhan-007/Three-Tier-Kubernetes-App-CD-/pull/4) was synchronized at [revision `631e112`](https://github.com/ArshadKhan-007/Three-Tier-Kubernetes-App-CD-/commit/631e1127b4253a91b6721206bec4f5784d7af945) to an Amazon EKS cluster in `us-east-1` (N. Virginia), Kubernetes 1.37. The cluster had one managed `t3.large` On-Demand EC2 worker; Argo CD v3.6.7 reported **Healthy** and **Synced**, with 9 synced resources, 13 healthy resources, and no degraded or missing resources. The frontend served the task manager through port-forwarding, with task records visible in the UI.
+On December 28, 2026, I deployed the same app on an AWS EKS cluster in us-east-1 (N. Virginia).
 
-![Argo CD on EKS showing Healthy and Synced resources including gp3 and MySQL PVC](docs/images/eks-argocd-healthy.png)
-
-| EKS cluster status | Managed node group |
+| Cluster setup | Details |
 | --- | --- |
-| ![Active EKS cluster with one worker and Pod Identity](docs/images/eks-cluster.png) | ![One Ready t3.large managed EC2 node](docs/images/eks-managed-node.png) |
+| Kubernetes | 1.37 |
+| Compute | One managed t3.large On-Demand EC2 worker |
+| Argo CD | Installed with Helm, v3.6.7 |
+| Storage | MySQL StatefulSet with encrypted gp3 EBS PVC |
+| IAM | EKS Pod Identity for the EBS CSI controller |
+| Application access | kubectl port-forward |
 
-![Task Manager application running on EKS through local port-forward](docs/images/eks-task-manager.png)
+At the time of the screenshot, Argo CD showed Healthy, Synced, 9 synced resources and 13 healthy resources. Two frontend pods, one backend pod, the MySQL StatefulSet, PVC and gp3 StorageClass were running or healthy.
 
-*Screenshots captured during the lab deployment, with browser chrome and AWS account identifiers, endpoints and internal node name cropped or redacted. This demonstrates a real cloud deployment; a public endpoint, high availability and Terraform provisioning were not part of this lab.*
+![Argo CD Healthy and Synced on EKS](docs/images/eks-argocd-healthy.png)
 
-### Local kind (December 27, 2026)
+[PR #4](https://github.com/ArshadKhan-007/Three-Tier-Kubernetes-App-CD-/pull/4) added the EKS configuration. The cluster synced to commit [631e112](https://github.com/ArshadKhan-007/Three-Tier-Kubernetes-App-CD-/commit/631e1127b4253a91b6721206bec4f5784d7af945).
 
-![Argo CD showing Healthy and Synced task-manager resources on kind](docs/images/argocd-healthy.png)
+**EKS cluster and managed node group**
 
-*Argo CD v3.6.6: automatic sync enabled, cluster resources Healthy and Synced, two frontend pods, one backend pod, and MySQL with persistent storage. The running application and inserted MySQL records were verified locally.*
+| EKS cluster | EC2 worker node |
+| --- | --- |
+| ![EKS cluster Active](docs/images/eks-cluster.png) | ![One t3.large node Ready](docs/images/eks-managed-node.png) |
 
-## Kubernetes runtime architecture
+**Task Manager running on EKS**
+
+![Task Manager accessed using port-forward](docs/images/eks-task-manager.png)
+
+I accessed the app through localhost:18080 using port-forwarding and checked that tasks were visible. The screenshots are from the actual demo; AWS account details and browser tabs are hidden.
+
+### Local kind
+
+Before moving to AWS, I deployed the app on kind. On December 27, 2026, Argo CD synced revision [b6298ac](https://github.com/ArshadKhan-007/Three-Tier-Kubernetes-App-CD-/commit/b6298ac3fbe9268941cfbd09b4e9afdfba7129b9) and I confirmed the app could store records in MySQL.
+
+![Healthy and Synced kind deployment](docs/images/argocd-healthy.png)
+
+## Kubernetes architecture
 
 ```mermaid
 flowchart TD
-    Browser([Browser]) -->|kubectl port-forward or kind NodePort| FrontSvc[frontend-service :80]
-    subgraph Namespace["Kubernetes namespace: task-manager"]
-        FrontSvc --> F1[Frontend replica 1<br/>React + Nginx :80]
-        FrontSvc --> F2[Frontend replica 2<br/>React + Nginx :80]
-        F1 -->|/api| BackSvc[backend-service<br/>ClusterIP :8000]
-        F2 -->|/api| BackSvc
-        BackSvc --> Backend[Backend Deployment<br/>FastAPI :8000, 1 replica]
-        Backend -->|MySQL protocol| DBService[mysql-service<br/>Headless :3306]
-        DBService --> MySQL[(mysql-0<br/>StatefulSet, MySQL 8)]
-        MySQL --> PVC[(mysql-storage PVC<br/>1 GiB, RWO)]
-        Config[backend-config<br/>ConfigMap] -.-> Backend
-        Secret[mysql-secret<br/>created outside Git] -.-> Backend
-        Secret -.-> MySQL
-    end
-    PVC --> PV[(Persistent volume)]
-    PV --> KindDisk["kind: local hostPath / standard"]
-    PV --> EBSDisk["EKS: encrypted gp3 EBS"]
-    classDef network fill:#dbeafe,stroke:#2563eb,color:#172554;
-    classDef stateful fill:#fef3c7,stroke:#d97706,color:#78350f;
-    classDef config fill:#ede9fe,stroke:#7c3aed,color:#3b0764;
-    class FrontSvc,F1,F2,BackSvc,Backend,DBService network;
-    class MySQL,PVC,PV,KindDisk,EBSDisk stateful;
-    class Config,Secret config;
+    Browser[Browser] -->|Port-forward or kind NodePort| FrontSvc[frontend-service :80]
+    FrontSvc --> F1[Frontend pod 1]
+    FrontSvc --> F2[Frontend pod 2]
+    F1 -->|/api| BackSvc[backend-service :8000]
+    F2 --> BackSvc
+    BackSvc --> API[FastAPI backend pod]
+    API --> DBService[mysql-service :3306]
+    DBService --> DB[(MySQL StatefulSet)]
+    DB --> PVC[1 GiB RWO PVC]
+    PVC --> Local[Local storage on kind]
+    PVC --> EBS[gp3 EBS on EKS]
+    Config[ConfigMap] -.-> API
+    Secret[MySQL Secret] -.-> API
+    Secret -.-> DB
 ```
 
-The frontend Service is a NodePort; in the EKS lab it was accessed through `kubectl port-forward`, not a public load balancer. Nginx forwards API traffic to the internal backend Service; MySQL is addressed through a headless Service. Both deployments are learning environments, not production HA systems.
+| Component | Kubernetes resource | Service |
+| --- | --- | --- |
+| Frontend | Deployment, 2 replicas | NodePort 30080 → port 80 |
+| Backend | Deployment, 1 replica | ClusterIP :8000 |
+| MySQL | StatefulSet, 1 replica | Headless Service :3306 |
 
-## Resource inventory
+All three workloads have CPU and memory requests and limits, plus readiness and liveness probes. Nginx forwards API requests to the internal backend Service, and the backend connects to MySQL through its Service. The database connection details come from a ConfigMap and a Secret.
 
-| Tier | Workload | Networking | Health checks |
-| --- | --- | --- | --- |
-| Frontend | Deployment, 2 replicas | NodePort `30080`, target port `80` | HTTP `/` readiness and liveness |
-| Backend | Deployment, 1 replica | ClusterIP `8000` | HTTP `/health` readiness and liveness (process health) |
-| MySQL | StatefulSet, 1 replica (`mysql-0`) | Headless Service, port `3306` | `mysqladmin ping` readiness and liveness |
+### Local storage vs EBS storage
 
-CPU and memory requests/limits are set for all three workloads. MySQL uses `volumeClaimTemplates` for a 1 GiB `ReadWriteOnce` PVC. In kind the class is `standard`, with a declared static `hostPath` PV (`Retain`). In EKS the root Kustomization omits the hostPath PV, patches the claim to `gp3`, and mounts a `mysql` subdirectory to avoid filesystem initialization conflicts. EBS CSI dynamically provisions an encrypted AWS volume in the appropriate AZ; `WaitForFirstConsumer` ensures topology-aware provisioning. The cloud StorageClass allows expansion and uses `Delete` reclaim policy, so deleting the PVC can delete its backing volume.
+The original kind manifests use a 1 GiB PVC with the standard StorageClass and a local hostPath PV with Retain policy. On EKS, I used Kustomize to reuse the same manifests without the local PV. It changes the MySQL StorageClass to gp3 and sets the volume mount subPath to mysql so the database initializes in its own directory.
 
-## Repository structure
+```mermaid
+flowchart LR
+    Argo[Argo CD] --> Kust[Kustomize]
+    Kust --> STS[MySQL StatefulSet]
+    Kust --> SC[gp3 StorageClass]
+    STS --> PVC[MySQL PVC]
+    PVC --> CSI[EBS CSI driver]
+    SC --> CSI
+    IAM[EKS Pod Identity] -.->|AWS permissions| CSI
+    CSI --> EBS[(Encrypted gp3 EBS volume)]
+    EBS --> DB[MySQL Pod]
+```
+
+The driver automatically creates the EBS volume when the PVC is requested and the pod is scheduled. The StorageClass has WaitForFirstConsumer, volume expansion enabled, and the Delete reclaim policy. You don't need to create an EBS volume manually. Be careful when deleting the PVC because that may delete the disk and its data.
+
+## Repo structure
 
 ```text
 .
 ├── argocd/
-│   ├── application.yml        # kind bootstrap
-│   └── application-eks.yml    # EKS bootstrap
-├── docs/
-│   └── images/
-│       ├── argocd-healthy.png  # kind evidence
-│       └── eks-*.png           # EKS evidence
-├── eks/
-│   └── storageclass.yml        # Encrypted gp3 EBS
-├── kustomization.yaml          # EKS render entry point
-├── K8s/                        # Shared manifests and kind sync path
+│   ├── application.yml         # kind application
+│   └── application-eks.yml     # EKS application
+├── K8s/
 │   ├── namespace.yml
 │   ├── frontend/
-│   │   ├── deployment.yml
-│   │   └── service.yml
 │   ├── backend/
-│   │   ├── ConfigMap.yml
-│   │   ├── deployment.yml
-│   │   └── service.yml
 │   └── mysql/
-│       ├── headless-service.yml
-│       ├── pv.yml
-│       └── statefulset.yml
-└── examples/
-    └── mysql-secret.yml        # Placeholder only; never synced by Argo CD
+├── eks/
+│   └── storageclass.yml        # EBS gp3
+├── kustomization.yaml         # EKS entry point
+├── examples/
+│   └── mysql-secret.yml         # Example only
+└── docs/images/                # Deployment screenshots
 ```
 
-## Deploy locally
+The CI pipeline still updates the image fields in K8s/frontend/deployment.yml and K8s/backend/deployment.yml. Both environments use those same files, so I don't need a separate CI pipeline for EKS.
 
-Prerequisites: Docker, kind, `kubectl`, and an installed Argo CD instance for GitOps synchronization. The images are publicly published to Docker Hub.
+## Deploy locally on kind
+
+You need Docker, kind, kubectl and Argo CD. If you already have a local cluster, skip the kind create command.
 
 ```bash
 git clone https://github.com/ArshadKhan-007/Three-Tier-Kubernetes-App-CD-.git
@@ -146,92 +150,74 @@ kubectl config current-context
 kubectl apply -f K8s/namespace.yml
 ```
 
-If you already have a suitable cluster, skip cluster creation and verify the active context before applying changes.
+### Create the MySQL Secret
 
-### 1. Create the database Secret
-
-The Secret is intentionally not in the Argo CD sync directory. On a fresh cluster, copy [examples/mysql-secret.yml](examples/mysql-secret.yml) outside the checkout and replace the placeholder with a fresh password. Apply your local file before syncing the workloads:
+The actual password is not stored in Git. You can use [examples/mysql-secret.yml](examples/mysql-secret.yml) as a reference, or create the Secret directly from the terminal.
 
 ```bash
-kubectl apply -f /path/to/local-mysql-secret.yml
+read -rs MYSQL_PASSWORD
 ```
 
-Use `MYSQL_DATABASE=task_manager`. The backend reads `DB_HOST`, `DB_PORT` and `DB_USER` from the ConfigMap; `DB_PASSWORD` and `DB_NAME` are read from the Secret. The demo uses the MySQL root user; a deployed production system should use a dedicated restricted database user. Do not commit real passwords, and do not overwrite an existing Secret unless intentionally rotating credentials. Updating the Secret alone does not change the password in an initialized MySQL database.
+Type a new password and press Enter. It will not be displayed.
 
-### 2. Configure Argo CD
+```bash
+kubectl create secret generic mysql-secret -n task-manager \
+  --from-literal=MYSQL_ROOT_PASSWORD="$MYSQL_PASSWORD" \
+  --from-literal=MYSQL_DATABASE=task_manager
+unset MYSQL_PASSWORD
+```
 
-With Argo CD installed, apply the tracked [Application manifest](argocd/application.yml) once to bootstrap the same-cluster application:
+The demo uses the MySQL root user. The backend reads DB_HOST, DB_PORT and DB_USER from the ConfigMap, and DB_PASSWORD and DB_NAME from the Secret. Updating a Secret alone won't change the password in an already initialized database. For a production app, use a separate restricted database user and external secret management.
+
+### Create the Argo CD Application
+
+Once Argo CD is installed on kind, apply the Application manifest once:
 
 ```bash
 kubectl apply -f https://raw.githubusercontent.com/ArshadKhan-007/Three-Tier-Kubernetes-App-CD-/main/argocd/application.yml
 ```
 
-The manifest is shown below. It lives outside the `K8s/` sync path; subsequent image updates are picked up automatically.
-
-```yaml
-apiVersion: argoproj.io/v1alpha1
-kind: Application
-metadata:
-  name: task-manager
-  namespace: argocd
-spec:
-  project: default
-  source:
-    repoURL: https://github.com/ArshadKhan-007/Three-Tier-Kubernetes-App-CD-.git
-    targetRevision: main
-    path: K8s
-    directory:
-      recurse: true
-  destination:
-    server: https://kubernetes.default.svc
-    namespace: task-manager
-  syncPolicy:
-    automated:
-      selfHeal: true
-    syncOptions:
-      - CreateNamespace=true
-```
-
-Directory recursion is required because the manifests are nested. The sample enables automated sync and self-healing, but leaves pruning disabled; review deletion behavior before enabling pruning. Creation order does not guarantee inter-tier readiness: the backend creates its table on import and may restart until MySQL is reachable.
-
-### 3. Verify and access the application
+The [kind Application](argocd/application.yml) watches the K8s directory on main, with directory recursion, automated sync and self-heal enabled. It deploys to the same cluster. Pruning is not enabled.
 
 ```bash
 kubectl get applications -n argocd
-kubectl get pods,svc,deploy,sts,pvc -n task-manager
+kubectl get pods,svc,sts,pvc -n task-manager
 kubectl get pv
-kubectl rollout status deployment/frontend -n task-manager
-kubectl rollout status deployment/backend -n task-manager
-kubectl rollout status statefulset/mysql -n task-manager
-kubectl port-forward svc/frontend-service 3000:80 -n task-manager
+kubectl port-forward -n task-manager svc/frontend-service 3000:80
 ```
 
-Open <http://localhost:3000> and create, list and delete a task to verify the complete request path. For direct access to NodePort on kind, map host port 30080 to node container port 30080 at cluster creation; port-forwarding avoids that extra configuration.
-
-### Alternative: manual deployment (without Argo CD)
-
-After creating the namespace and Secret, apply the manifests using `kubectl apply -R -f K8s/`. Wait for the pods to be ready and verify the app as above. Prefer Argo CD for ongoing changes; avoid applying competing edits by hand to resources under GitOps management.
+Open http://localhost:3000. You can also use NodePort 30080 if the kind cluster has the correct host port mapping. For a manual demo without Argo CD, create the Secret and run kubectl apply -R -f K8s/. Avoid manual changes when Argo CD is managing the same resources.
 
 ## Deploy on Amazon EKS
 
-The demonstrated EKS lab uses a separately provisioned managed control plane and one On-Demand EC2 node (`t3.large`, desired capacity 1). EKS was configured manually through the AWS console; Terraform and public ingress are not included.
+I used the AWS Management Console to create the cluster for this demo. I kept it small with one managed EC2 worker node. Terraform is not part of this version.
 
-### 1. Prepare EKS infrastructure
+### 1. Create the EKS cluster and worker node
 
-- Create a standard EKS cluster (Auto Mode disabled) in a VPC with subnets in at least two Availability Zones, using a dedicated cluster IAM role. Add a managed node group with a separate EC2 node IAM role, outbound access to Docker Hub/GitHub, and no public SSH access.
-- Enable EKS Pod Identity Agent and Amazon EBS CSI Driver add-ons. Associate the driver controller service account `kube-system/ebs-csi-controller-sa` with its recommended EBS IAM role through EKS Pod Identity. Restrict storage permissions to the driver rather than assigning them to every workload.
-### AWS CLI authentication (short-lived credentials)
+- Select Custom configuration, with EKS Auto Mode off.
+- Use an EKS cluster IAM role and a separate EC2 node IAM role.
+- Select a VPC with at least two subnets in different Availability Zones.
+- Create one managed node group, using t3.large On-Demand and desired capacity 1.
+- Ensure the node has outbound access to Docker Hub and GitHub. No SSH access is needed.
 
-Use a recent AWS CLI v2 release that supports `aws login`. Instead of creating permanent access keys, authenticate with the existing AWS console session and store the temporary credentials under a dedicated profile:
+For the storage setup, install the EKS Pod Identity Agent and Amazon EBS CSI Driver from the cluster's Add-ons section. Select EKS Pod Identity and create the recommended IAM role for ebs-csi-controller-sa in kube-system. That gives the CSI driver its own AWS permissions rather than assigning them to every node workload.
+
+### 2. AWS CLI authentication (short-lived credentials)
+
+I used a named CLI profile to connect from my laptop, without creating new permanent AWS access keys.
+
+Run these commands with a recent AWS CLI v2 that supports aws login:
 
 ```bash
 aws login --profile eks-lab
 aws sts get-caller-identity --profile eks-lab
 ```
 
-The first command opens browser authentication and obtains temporary AWS credentials. The second command calls AWS STS to verify the authenticated account and IAM principal; it does not generate credentials itself. Use the same identity that created the cluster, or an identity explicitly granted EKS access. If a stale saved profile produces `InvalidClientTokenId`, authenticate again and check the profile with `aws configure list --profile eks-lab`. Do not create root access keys or commit any credentials. See [AWS CLI console login documentation](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sign-in.html).
+The first command opens browser login and gets temporary AWS credentials. The STS command confirms which AWS account and IAM identity the CLI is using. STS doesn't create the credentials here. If you get InvalidClientTokenId because of a deleted or expired access key, log in again and check the profile with aws configure list --profile eks-lab.
 
-Connect kubectl to the EKS API using that profile:
+[Official AWS CLI login guide](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sign-in.html)
+
+Connect to EKS using the authenticated profile:
 
 ```bash
 aws eks update-kubeconfig --region us-east-1 --name task-manager-eks --profile eks-lab
@@ -241,11 +227,11 @@ kubectl get pods -n kube-system
 kubectl get csidrivers
 ```
 
-The kubeconfig records the EKS API endpoint, certificate information and AWS CLI authentication configuration; kubectl obtains an EKS authentication token using the configured AWS identity. No SSH connection to the EC2 worker is needed.
+The kubeconfig lets kubectl and Helm communicate with the EKS API from my laptop. The API server and scheduler tell the worker node what to run, so I don't have to SSH into EC2 or create a local kind cluster.
 
-The cluster and node should be Active/Ready; `ebs.csi.aws.com` should be registered.
+### 3. Install Argo CD using Helm
 
-### 2. Install Argo CD using Helm
+Make sure kubectl is using the EKS context, not kind.
 
 ```bash
 helm repo add argo https://argoproj.github.io/argo-helm
@@ -254,49 +240,27 @@ helm upgrade --install argocd argo/argo-cd -n argocd --create-namespace
 kubectl get pods -n argocd
 ```
 
-Use a local port-forward for the Argo CD UI rather than exposing its administrative interface publicly.
+Open the Argo CD UI locally:
 
 ```bash
 kubectl port-forward -n argocd svc/argocd-server 8080:443
 ```
 
-### 3. Bootstrap the GitOps application
+Visit https://localhost:8080. Keep the admin interface private.
 
-Create the `task-manager` namespace and `mysql-secret` as described in the local deployment section. Use a fresh password on a fresh cluster, and keep credentials outside Git.
+### 4. Deploy the app
+
+Create the namespace on the EKS cluster, then create mysql-secret with the same commands from the local deployment section. Check the context first so you don't accidentally deploy to kind.
 
 ```bash
 kubectl create namespace task-manager
-read -rs MYSQL_PASSWORD
-```
-
-Type the password at the prompt (it will not be displayed), then run:
-
-```bash
-kubectl create secret generic mysql-secret -n task-manager \
-  --from-literal=MYSQL_ROOT_PASSWORD="$MYSQL_PASSWORD" \
-  --from-literal=MYSQL_DATABASE=task_manager
-unset MYSQL_PASSWORD
+kubectl kustomize 'https://github.com/ArshadKhan-007/Three-Tier-Kubernetes-App-CD-?ref=main'
 kubectl apply -f https://raw.githubusercontent.com/ArshadKhan-007/Three-Tier-Kubernetes-App-CD-/main/argocd/application-eks.yml
 ```
 
-The [EKS Application](argocd/application-eks.yml) tracks `main` at the repository root as a Kustomize source. [kustomization.yaml](kustomization.yaml) composes the shared app manifests and [eks/storageclass.yml](eks/storageclass.yml), without including the local PV. No separate Docker image or CI workflow is necessary.
+The [EKS Application](argocd/application-eks.yml) points to the root of this repo. The [Kustomize config](kustomization.yaml) includes [the gp3 StorageClass](eks/storageclass.yml) and patches the MySQL PVC. It leaves the kind hostPath PV out of the EKS deployment.
 
-```mermaid
-flowchart LR
-    Git[CD repo main] --> Argo[Argo CD on EKS]
-    Argo --> Kust[Kustomize render]
-    Kust --> Workloads[Shared app deployments]
-    Kust --> SC[gp3 StorageClass]
-    Workloads --> STS[MySQL StatefulSet]
-    STS --> PVC[MySQL PVC]
-    SC --> CSI[EBS CSI controller]
-    PVC --> CSI
-    Identity[EKS Pod Identity] -.->|scoped IAM credentials| CSI
-    CSI --> EBS[(Encrypted gp3 volume)]
-    EBS --> STS
-```
-
-### 4. Verify the cloud deployment
+### 5. Verify and access the application
 
 ```bash
 kubectl get applications -n argocd
@@ -305,32 +269,24 @@ kubectl get pv,storageclass
 kubectl port-forward -n task-manager svc/frontend-service 18080:80
 ```
 
-Open <http://localhost:18080> and exercise task creation, listing and deletion. The port-forward is local to your laptop; it does not open a public endpoint. The EKS screenshots above show the healthy synchronized deployment and the working task list.
+Open http://localhost:18080 and try creating, viewing and deleting tasks. Port-forwarding is only for local access; it doesn't expose the application publicly.
 
-When finished with a disposable lab, preserve any necessary data or screenshots, remove the lab workloads and confirm EBS volumes are cleaned up before deleting the node group and EKS cluster. AWS resources may incur charges until deleted.
+When you're done with the lab, save any data you need and remove the lab resources, EBS volumes, node group and cluster. AWS continues to charge for resources left running.
 
-## Release tracking and rollback
+## Rollback and troubleshooting
 
-- Frontend and backend are published in the same Docker Hub repository with `frontend-<source SHA>` and `backend-<source SHA>` tags.
-- The application CI updates `K8s/frontend/deployment.yml` and `K8s/backend/deployment.yml` together, after both image pushes succeed.
-- To roll back an application image release, review and revert the relevant GitOps promotion commit (without reverting unrelated changes), then sync the resulting revision. Kubernetes performs a Deployment rollout. Database schema rollback is a separate concern.
-- Argo CD does not change image tags on its own. The desired image versions are recorded in Git.
+Because the image tags are stored in Git, I can review and revert the relevant image update commit, then let Argo CD sync that version. Database schema or data rollback needs to be handled separately.
 
-## Troubleshooting
-
-| Symptom | Check |
+| Issue | What to check |
 | --- | --- |
-| Application `OutOfSync` | Confirm repository/branch and source type: `K8s/` directory (kind) or root Kustomize (EKS). |
-| `CreateContainerConfigError` | Check `mysql-secret` and `backend-config` exist in `task-manager`. |
-| Backend restarts | Inspect logs and MySQL readiness; verify database name and credentials. |
-| PVC pending | Inspect `kubectl describe pvc -n task-manager` and StorageClass/PV compatibility. |
-| `ImagePullBackOff` | Verify the referenced SHA tag exists and Docker Hub is reachable. |
-| Frontend not reachable | Check Service endpoints, readiness, NodePort mapping or use port-forwarding. |
+| OutOfSync | Argo CD repo, main branch, K8s path (kind) or root Kustomize (EKS) |
+| CreateContainerConfigError | mysql-secret and backend-config exist in task-manager |
+| Backend CrashLoopBackOff | Backend logs, MySQL readiness and correct DB password |
+| PVC Pending | StorageClass, EBS CSI driver, Pod Identity and volume events |
+| ImagePullBackOff | Correct image tag and access to Docker Hub |
+| App not reachable | Service endpoints, port-forward and correct kubectl context |
 
-## Production considerations
+## What I'd do next
 
-This project demonstrates both local kind and a single-node managed EKS deployment with encrypted EBS-backed MySQL. Production hardening would require private worker networking, a multi-AZ node group and database resilience or managed RDS, a dedicated database user, external secret management, ALB/Ingress with TLS, authentication, network policies and production observability. These are not claimed as implemented here.
+The local and EKS deployments worked, but the current EKS demo runs on only one node. For a production setup, I'd add private worker networking, multiple nodes across Availability Zones, an ALB with HTTPS, a more resilient database or RDS, external secret management, application authentication and monitoring.
 
-## License
-
-No license file is currently provided.

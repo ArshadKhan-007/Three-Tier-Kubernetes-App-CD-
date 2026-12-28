@@ -1,0 +1,30 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# EKS entry point; kind continues to sync K8s/ directly.
+# Reuse the original manifests so CI image updates apply to both clusters.
+resources:
+  - K8s/namespace.yml
+  - K8s/backend/ConfigMap.yml
+  - K8s/backend/deployment.yml
+  - K8s/backend/service.yml
+  - K8s/frontend/deployment.yml
+  - K8s/frontend/service.yml
+  - K8s/mysql/headless-service.yml
+  - K8s/mysql/statefulset.yml
+  - eks/storageclass.yml
+
+patches:
+  - target:
+      group: apps
+      version: v1
+      kind: StatefulSet
+      name: mysql
+      namespace: task-manager
+    patch: |-
+      - op: replace
+        path: /spec/volumeClaimTemplates/0/spec/storageClassName
+        value: gp3
+      - op: add
+        path: /spec/template/spec/containers/0/volumeMounts/0/subPath
+        value: mysql
